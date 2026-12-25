@@ -22,6 +22,11 @@ button{background:#1a1214;color:#fff;font-weight:600;cursor:pointer;flex:1 1 140
 #view{aspect-ratio:1;max-height:560px;width:100%;background:#f1eeec;touch-action:pan-y}#view canvas{display:block}
 #report ul{padding-left:20px;margin:0 0 18px}#report li{margin-bottom:6px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:0 20px;margin:0}dt,dd{margin:0;padding:9px 0;border-top:1px solid #dcd3d1}dd{text-align:right;font-weight:600}
+h3{font-size:18px;margin:0 0 6px}
+.next{margin:0 0 20px;display:flex;flex-wrap:wrap;gap:10px}.next>h3,.next>ul,.next>p{flex:1 1 100%;margin-bottom:0!important}
+.next button{flex:0 1 auto;background:#fff;color:#1a1214;border:1.5px solid #1a1214;padding:8px 16px}.next .main{background:#5b1025;border-color:#5b1025;color:#fff}
+#report>p:first-child{margin-bottom:14px;font-weight:600;color:#1c6b3c}
+.inside main{padding:0 2px 12px}.inside h1,.inside h1+p,.inside .file{display:none}.inside form{margin:0 0 20px;padding:14px}
 nav{margin-bottom:22px}nav a{color:#5b1025}
 #key{margin-top:8px;font-size:15px}#key b{color:#c5122f}
 [hidden]{display:none!important}
@@ -66,6 +71,7 @@ function report(d,material){
   row('Weight in '+N[material].toLowerCase(),d.weight_g===null?'Close the holes first':d.weight_g+' g, if solid');
   row('Triangles',d.triangles.toLocaleString());
   $('report').replaceChildren(...out,dl);
+  dl.before(nextSteps(d));
 }
 
 let dispose=()=>{};
@@ -86,29 +92,63 @@ async function preview(buffer,thin){
 
 $('form').onsubmit=async e=>{
   e.preventDefault();const file=$('file').files[0]||design,material=$('material').value,wall=Number($('wall').value),say=t=>{$('status').textContent=t};
-  $('go').disabled=true;$('result').hidden=true;
+  $('go').disabled=true;$('result').style.opacity=.45;
   try{
     say('Uploading…');const up=await post('/uploads',{size:file.size}),f=new FormData();
     for(const [k,v] of Object.entries(up.fields))f.append(k,v);f.append('file',file);
     if(!(await fetch(new URL(up.url,API||location.href),{method:'POST',body:f})).ok)throw new Error("The upload didn't work. Try again.");
-    say('Checking the model… The first check of the day can take up to a minute.');const d=await post('/checks',{key:up.key,material,min_wall_mm:wall});
+    say('Checking the model…');const slow=setTimeout(()=>say('The checker is waking up. This can take up to a minute.'),6000);
+    const d=await post('/checks',{key:up.key,material,min_wall_mm:wall}).finally(()=>clearTimeout(slow));
     report(d,material);$('key').hidden=!d.thin_points.length;$('result').hidden=false;say('');
     await preview(await file.arrayBuffer(),d.thin_points).catch(()=>{$('view').textContent="The preview couldn't load, but the results are complete."});
-  }catch(err){say(err instanceof TypeError?"Couldn't reach the checker. Check your connection and try again.":err.message)}finally{$('go').disabled=false}
+  }catch(err){$('result').hidden=true;say(err instanceof TypeError?"Couldn't reach the checker. Check your connection and try again.":err.message)}finally{$('go').disabled=false;$('result').style.opacity=1}
 };
 
-// Khayal's Download window leaves the current design here, then opens this page.
-let design=null;
-$('home').hidden=!location.pathname.includes('/khayal/');
-const from=new URLSearchParams(location.hash.slice(1));
-if(from.has('design')&&window.caches){
-  const box=await caches.open('khayal-print-check'),hit=await box.match('design.stl');
-  if(hit){
-    design=await hit.blob();
-    if(M[from.get('material')]){$('material').value=from.get('material');setWall()}
-    $('file').required=false;$('filelabel').textContent='Your Khayal design is loaded. Or choose another file:';
-    $('form').requestSubmit();
+// What to do about it. Inside Khayal the buttons change the design itself, and it is checked again.
+const inKhayal=window.parent!==window,tell=m=>window.parent.postMessage(m,location.origin);
+let design=null,sent=null,before=null,showOptions=()=>{};
+$('home').hidden=inKhayal||!location.pathname.includes('/khayal/');
+function nextSteps(d){
+  const box=el('div'),button=(text,run,main)=>{const b=el('button',text);b.type='button';if(main)b.className='main';b.onclick=()=>{box.querySelectorAll('button').forEach(x=>x.disabled=true);run()};box.append(b)};
+  box.className='next';
+  const thin=d.thinnest_mm!==null&&d.thinnest_mm<d.min_wall_mm-.005,by=thin?Math.ceil(d.min_wall_mm/d.thinnest_mm*1.03*20)/20:1,pct=Math.round((by-1)*100);
+  if(!design){
+    if(thin)box.append(el('h3','How to fix it'),list([`Thicken the red areas to ${d.min_wall_mm} mm in the app you made the model in.`,`Or scale the whole model up by about ${pct}%. Your slicer can do that.`,'Or choose a material or print service that allows thinner walls.']));
+    return box;
   }
+  if(before!==null&&d.thinnest_mm!==null&&Math.abs(before-d.thinnest_mm)>.005)$('report').prepend(el('p',`The thinnest wall went from ${before.toFixed(2)} mm to ${d.thinnest_mm.toFixed(2)} mm.`));
+  before=null;
+  const undo=()=>button('Undo the last fix',()=>{before=d.thinnest_mm;tell({khayal:'undo'})});
+  const fix=m=>{before=d.thinnest_mm;$('status').textContent='Changing your design…';tell({khayal:'fix',min:d.min_wall_mm,...m})};
+  if(thin){
+    const wait=el('p','Looking for fixes that keep your pattern…');box.append(wait);
+    showOptions=options=>{
+      wait.remove();
+      const label={thicken:()=>'Thicken the thin parts',pattern:()=>'Use a larger pattern',bigger:o=>`Make it ${Math.round((o.by-1)*100)}% bigger`};
+      options.forEach((o,i)=>button(label[o.fix](o),()=>fix(o),i===0));
+      if(!options.length)box.prepend(el('p',"No quick fix keeps this pattern. Try a simpler pattern or wider spacing."));
+      button('Edit it myself',()=>tell({khayal:'edit'}));
+      if(sent.canUndo)undo();
+    };
+    tell({khayal:'options',min:d.min_wall_mm});
+    return box;
+  }else{
+    button('Download for 3D printing',()=>{tell({khayal:'save'});box.querySelectorAll('button').forEach(x=>x.disabled=false)},d.verdict!=='fix');
+    button('Keep editing',()=>tell({khayal:'edit'}));
+  }
+  if(sent.canUndo)undo();
+  return box;
+}
+if(inKhayal){
+  document.body.classList.add('inside');$('file').required=false;
+  addEventListener('message',e=>{
+    if(e.origin!==location.origin||e.source!==window.parent)return;
+    if(e.data?.khayal==='options')return showOptions(e.data.options);
+    if(e.data?.khayal!=='design')return;
+    if(!sent&&M[e.data.material]){$('material').value=e.data.material;setWall()}
+    sent=e.data;design=new Blob([sent.stl]);$('form').requestSubmit();
+  });
+  tell({khayal:'ready'});
 }
 </script>
 </html>
