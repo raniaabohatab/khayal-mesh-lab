@@ -1,0 +1,56 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: One-time setup. Lets the khayal-mesh-lab repository deploy the print checker, and warns about spending.
+
+Parameters:
+  Email: {Type: String, Description: Where to send spending alerts, AllowedPattern: "[^@ ]+@[^@ ]+"}
+  Repository: {Type: String, Default: raniaabohatab/khayal-mesh-lab}
+
+Resources:
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Properties: {Url: "https://token.actions.githubusercontent.com", ClientIdList: [sts.amazonaws.com]}
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Ref GitHub}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:  # only this repository's main branch
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub "repo:${Repository}:ref:refs/heads/main"
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "cloudformation:*"
+                Resource:
+                  - !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/khayal-print-checker*/*"
+                  - !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default*/*"
+                  - !Sub "arn:aws:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31"
+              - {Effect: Allow, Action: ["cloudformation:ValidateTemplate", "ecr:GetAuthorizationToken"], Resource: "*"}
+              - {Effect: Allow, Action: "s3:*", Resource: ["arn:aws:s3:::khayal-print-checker-*", "arn:aws:s3:::aws-sam-cli-managed-default-*"]}
+              - {Effect: Allow, Action: "ecr:*", Resource: !Sub "arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/khayalprintchecker*"}
+              - {Effect: Allow, Action: "lambda:*", Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:khayal-print-checker-*"}
+              - {Effect: Allow, Action: "apigateway:*", Resource: !Sub "arn:aws:apigateway:${AWS::Region}::/*"}
+              - {Effect: Allow, Action: "logs:*", Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:*"}
+              - Effect: Allow
+                Action: ["iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole", "iam:TagRole", "iam:UntagRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/khayal-print-checker-*"
+
+  SpendingAlert:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget: {BudgetName: khayal-monthly, BudgetType: COST, TimeUnit: MONTHLY, BudgetLimit: {Amount: 5, Unit: USD}}
+      NotificationsWithSubscribers:
+        - Notification: {NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100}
+          Subscribers: [{SubscriptionType: EMAIL, Address: !Ref Email}]
+
+Outputs:
+  RoleArn: {Description: Copy this into the AWS_ROLE_ARN variable on GitHub, Value: !GetAtt DeployRole.Arn}

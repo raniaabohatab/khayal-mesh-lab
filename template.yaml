@@ -1,0 +1,47 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Khayal print checker
+
+Resources:
+  Uploads:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      LifecycleConfiguration:
+        Rules: [{Id: DeleteUploads, Status: Enabled, ExpirationInDays: 1}]
+      CorsConfiguration:
+        CorsRules: [{AllowedMethods: [POST], AllowedOrigins: ["*"], AllowedHeaders: ["*"]}]  # uploads still need a signed form
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # Low on purpose: a public demo shouldn't be able to run up a bill.
+      DefaultRouteSettings: {ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5}
+      CorsConfiguration:
+        AllowOrigins: ["https://raniaabohatab.com", "https://www.raniaabohatab.com"]
+        AllowMethods: [POST]
+        AllowHeaders: [content-type]
+
+  Checker:
+    Type: AWS::Serverless::Function
+    Metadata: {Dockerfile: Dockerfile, DockerContext: ., DockerTag: latest}
+    Properties:
+      PackageType: Image
+      Architectures: [x86_64]
+      MemorySize: 3008
+      Timeout: 29  # the HTTP API gives up at 30 seconds
+      Environment: {Variables: {UPLOADS_BUCKET: !Ref Uploads}}
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Uploads.Arn}/uploads/*"}
+      Events:
+        Page: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /}}
+        Upload: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /uploads}}
+        Check: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /checks}}
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${Checker}", RetentionInDays: 14}
+
+Outputs:
+  Url: {Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/"}

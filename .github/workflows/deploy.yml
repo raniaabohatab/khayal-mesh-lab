@@ -1,0 +1,28 @@
+name: Deploy
+# Runs only when started by hand from the Actions tab.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  id-token: write  # signs in to AWS with a short-lived token, so no AWS keys are stored in GitHub
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/setup-sam@v3
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: sam build
+      - run: >
+          sam deploy --stack-name khayal-print-checker --resolve-s3 --resolve-image-repos
+          --capabilities CAPABILITY_IAM --no-confirm-changeset --no-fail-on-empty-changeset
+      - name: Show the address
+        run: >
+          aws cloudformation describe-stacks --stack-name khayal-print-checker
+          --query "Stacks[0].Outputs[?OutputKey=='Url'].OutputValue" --output text

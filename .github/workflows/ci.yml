@@ -1,0 +1,30 @@
+name: CI
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12", cache: pip}
+      - uses: actions/setup-node@v7
+        with: {node-version: 22}
+      - run: pip install -r requirements.txt
+      - run: npm ci
+        working-directory: generator
+      - run: python -m pytest -q
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12"}
+      - run: pip install boto3 "moto[server,s3]"
+      - run: docker build -t print-checker .
+      - name: Upload a file and check it in the running container
+        run: python scripts/check_container.py print-checker

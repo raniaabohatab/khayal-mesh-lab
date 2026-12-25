@@ -10,3 +10,5 @@ networkx
 manifold3d
 tabulate
 pytest
+boto3
+moto[s3]

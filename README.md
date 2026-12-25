@@ -75,6 +75,46 @@ and measured them. All 10 met every constraint, and their weight was off from 4 
 
 ![predicted vs measured](results/fig_surrogate_pred_vs_actual.png)
 
+## Will it print?
+
+The same checks work on any STL file, not just Khayal's, so I turned them into a small web app. You choose a file,
+a material and the thinnest wall your printer or print service allows. It tells you:
+
+- whether the surface has holes, or triangles facing the wrong way
+- where the walls are too thin, marked in red on a 3D view
+- whether surfaces pass through each other (up to 30,000 triangles)
+- the size, the volume, and the weight if the part is solid
+
+Khayal's own default pendant, earring and ring have walls near 0.6 mm. Sculpteo asks for 0.8 mm in silver and
+brass, so those designs need thicker bars before they can be cast there.
+
+To try it on your own computer, with no AWS account:
+
+```bash
+.venv/bin/python -m checker.local     # then open http://localhost:8000
+```
+
+### How it runs on AWS
+
+The browser sends the file straight to S3, because Lambda only accepts about 6 MB in a request. The upload form
+works for one file, up to 25 MB, for five minutes. A Lambda function, packaged as a Docker image, then reads the
+file and checks it. Uploads are deleted automatically after about a day. `template.yaml` describes all of it.
+
+GitHub Actions runs the tests, builds the image and checks a file in the running container on every push.
+
+To put it online:
+
+1. In the AWS console, open CloudFormation and create a stack from `aws/setup.yaml`. It lets this repository deploy,
+   without storing any AWS keys in GitHub, and emails you if the month's bill passes $5.
+2. In this repository's settings, add two Actions variables: `AWS_ROLE_ARN` (from the stack's Outputs) and `AWS_REGION`.
+3. Run the Deploy workflow from the Actions tab. Its last step prints the address.
+4. Build the page for Khayal's site: `python scripts/build_page.py ADDRESS path/to/khayal/check/index.html`.
+
+### What it can miss
+
+Thickness comes from 20,000 sample points, so a very small thin spot can slip through. Open3D can miss crossing
+surfaces whose edges line up exactly. The minimum walls are common starting points, so check your own service's.
+
 ## Running it
 
 You need Python 3.12 and Node 18 or newer. I pinned Open3D to 0.19 because the 0.20 macOS wheel wants
