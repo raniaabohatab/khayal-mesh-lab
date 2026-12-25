@@ -3,7 +3,10 @@ Description: One-time setup. Lets the khayal-mesh-lab repository deploy the prin
 
 Parameters:
   Email: {Type: String, Description: Where to send spending alerts, AllowedPattern: "[^@ ]+@[^@ ]+"}
-  Repository: {Type: String, Default: raniaabohatab/khayal-mesh-lab}
+  RepositoryWithIds:
+    Type: String
+    Default: raniaabohatab@224143164/khayal-mesh-lab@1508970921
+    Description: GitHub signs in newer repositories with their ID numbers. Leave this as it is.
 
 Resources:
   GitHub:
@@ -22,7 +25,7 @@ Resources:
             Condition:
               StringEquals:  # only this repository's main branch
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub "repo:${Repository}:ref:refs/heads/main"
+                token.actions.githubusercontent.com:sub: !Sub "repo:${RepositoryWithIds}:ref:refs/heads/main"
       Policies:
         - PolicyName: deploy
           PolicyDocument:
@@ -34,14 +37,14 @@ Resources:
                   - !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/khayal-print-checker*/*"
                   - !Sub "arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/aws-sam-cli-managed-default*/*"
                   - !Sub "arn:aws:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31"
-              - {Effect: Allow, Action: ["cloudformation:ValidateTemplate", "ecr:GetAuthorizationToken"], Resource: "*"}
+              - {Effect: Allow, Action: ["cloudformation:ValidateTemplate", "cloudformation:GetTemplateSummary", "ecr:GetAuthorizationToken"], Resource: "*"}
               - {Effect: Allow, Action: "s3:*", Resource: ["arn:aws:s3:::khayal-print-checker-*", "arn:aws:s3:::aws-sam-cli-managed-default-*"]}
               - {Effect: Allow, Action: "ecr:*", Resource: !Sub "arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/khayalprintchecker*"}
               - {Effect: Allow, Action: "lambda:*", Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:khayal-print-checker-*"}
               - {Effect: Allow, Action: "apigateway:*", Resource: !Sub "arn:aws:apigateway:${AWS::Region}::/*"}
               - {Effect: Allow, Action: "logs:*", Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:*"}
               - Effect: Allow
-                Action: ["iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole", "iam:TagRole", "iam:UntagRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+                Action: ["iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole", "iam:TagRole", "iam:UntagRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:AttachRolePolicy", "iam:DetachRolePolicy"]
                 Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/khayal-print-checker-*"
 
   SpendingAlert:
