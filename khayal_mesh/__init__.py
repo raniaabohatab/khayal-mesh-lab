@@ -1,11 +1,16 @@
 """khayal_mesh: validate, analyze and learn from the 3D-printable lattice meshes Khayal generates."""
+from importlib import import_module
 
-from .io import load_mesh, to_open3d_legacy, to_open3d_tensor
-from .validate import topology, open3d_checks
-from .analyze import analyze, wall_thickness, mass_by_material, DENSITY_G_CM3
+# Loaded on first use: Open3D is slow to start, and not everything needs it.
+_WHERE = {
+    "load_mesh": "io", "to_open3d_legacy": "io", "to_open3d_tensor": "io",
+    "topology": "validate", "open3d_checks": "validate",
+    "analyze": "analyze", "wall_thickness": "analyze", "mass_by_material": "analyze", "DENSITY_G_CM3": "materials",
+}
+__all__ = list(_WHERE)
 
-__all__ = [
-    "load_mesh", "to_open3d_legacy", "to_open3d_tensor",
-    "topology", "open3d_checks",
-    "analyze", "wall_thickness", "mass_by_material", "DENSITY_G_CM3",
-]
+
+def __getattr__(name):
+    if name not in _WHERE:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(import_module(f".{_WHERE[name]}", __name__), name)

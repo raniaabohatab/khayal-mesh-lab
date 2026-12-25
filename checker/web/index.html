@@ -48,7 +48,9 @@ const $=id=>document.getElementById(id);
 $('material').append(...Object.keys(M).map(k=>new Option(N[k],k)));
 const setWall=()=>{$('wall').value=M[$('material').value].min_wall_mm};setWall();$('material').onchange=setWall;
 
-const post=async(path,body)=>{const r=await fetch(API+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+fetch(API+'/warm').catch(()=>{}); // wake the server while the person is choosing a file
+const post=async(path,body)=>{const send=()=>fetch(API+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  let r=await send();if(r.status===503||r.status===504)r=await send(); // the server was still waking up
   const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'The check took too long or failed. Try a simpler model.');return d};
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
 const list=items=>{const u=el('ul');u.append(...items.map(t=>el('li',t)));return u};
@@ -89,7 +91,7 @@ $('form').onsubmit=async e=>{
     say('Uploading…');const up=await post('/uploads',{size:file.size}),f=new FormData();
     for(const [k,v] of Object.entries(up.fields))f.append(k,v);f.append('file',file);
     if(!(await fetch(new URL(up.url,API||location.href),{method:'POST',body:f})).ok)throw new Error("The upload didn't work. Try again.");
-    say('Checking the model…');const d=await post('/checks',{key:up.key,material,min_wall_mm:wall});
+    say('Checking the model… The first check of the day can take up to a minute.');const d=await post('/checks',{key:up.key,material,min_wall_mm:wall});
     report(d,material);$('key').hidden=!d.thin_points.length;$('result').hidden=false;say('');
     await preview(await file.arrayBuffer(),d.thin_points).catch(()=>{$('view').textContent="The preview couldn't load, but the results are complete."});
   }catch(err){say(err instanceof TypeError?"Couldn't reach the checker. Check your connection and try again.":err.message)}finally{$('go').disabled=false}

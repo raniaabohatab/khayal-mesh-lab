@@ -1,12 +1,15 @@
 import json
 import shutil
+import subprocess
+import sys
 
 import numpy as np
 import pytest
 import trimesh
 
 from checker.api import MAX_BYTES, respond
-from checker.check import BadFile, check
+from checker.check import check
+from checker.errors import BadFile
 from checker.local import MemoryStore
 from khayal_mesh.dataset import export
 
@@ -110,6 +113,11 @@ def test_upload_then_check():
 def test_bad_requests_get_a_clear_answer(path, body):
     status, out = call(MemoryStore(), path, body)
     assert status == 400 and out["error"]
+
+
+def test_the_page_loads_without_the_3d_library():
+    code = "import sys, checker.api as a; a.respond(None, 'GET', '/', None); a.start_upload(type('S', (), {'upload_form': lambda *x: {}})(), {'size': 5}); sys.exit('open3d' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
 def test_page_and_unknown_route():

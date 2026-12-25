@@ -5,14 +5,8 @@ import numpy as np
 import trimesh
 
 from .io import raycasting_scene, to_open3d_legacy
+from .materials import DENSITY_G_CM3
 
-# g/cm^3 (equivalently mg/mm^3)
-DENSITY_G_CM3 = {
-    "pla": 1.24,
-    "resin": 1.18,
-    "brass": 8.53,
-    "sterling_silver": 10.36,
-}
 
 
 def mass_by_material(volume_mm3: float) -> dict:

@@ -18,8 +18,8 @@ Resources:
       # Low on purpose: a public demo shouldn't be able to run up a bill.
       DefaultRouteSettings: {ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5}
       CorsConfiguration:
-        AllowOrigins: ["https://raniaabohatab.com", "https://www.raniaabohatab.com"]
-        AllowMethods: [POST]
+        AllowOrigins: ["https://raniaabohatab.com", "https://www.raniaabohatab.com", "http://localhost:3000"]  # localhost: to preview changes
+        AllowMethods: [GET, POST]
         AllowHeaders: [content-type]
 
   Checker:
@@ -36,6 +36,7 @@ Resources:
             - {Effect: Allow, Action: ["s3:GetObject", "s3:PutObject"], Resource: !Sub "${Uploads.Arn}/uploads/*"}
       Events:
         Page: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /}}
+        Warm: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: GET, Path: /warm}}
         Upload: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /uploads}}
         Check: {Type: HttpApi, Properties: {ApiId: !Ref Api, Method: POST, Path: /checks}}
 

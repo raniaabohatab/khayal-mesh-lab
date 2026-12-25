@@ -7,9 +7,12 @@ import math
 import numpy as np
 import trimesh
 
-from khayal_mesh.analyze import DENSITY_G_CM3, wall_thickness
+from khayal_mesh.analyze import wall_thickness
 from khayal_mesh.io import to_open3d_legacy
+from khayal_mesh.materials import DENSITY_G_CM3, MIN_WALL_MM
 from khayal_mesh.validate import topology
+
+from .errors import BadFile
 
 MAX_FACES = 500_000
 MAX_FACES_FOR_CROSSINGS = 30_000  # comparing every pair of triangles gets slow after this
@@ -17,14 +20,6 @@ MIN_OVERLAP_MM = 0.01
 SAMPLES = 20_000
 MIN_FACING = 0.9  # only measure between nearly parallel surfaces, so a pointed tip isn't mistaken for a thin wall
 MAX_POINTS = 1_500
-
-# Thinnest wall each material usually allows, in mm. Print services differ, so people can change it.
-# Silver and brass: Sculpteo. PLA and resin: Raise3D's wall thickness guide.
-MIN_WALL_MM = {"pla": 1.0, "resin": 0.8, "brass": 0.8, "sterling_silver": 0.8}
-
-
-class BadFile(ValueError):
-    pass
 
 
 def load_stl(data: bytes) -> trimesh.Trimesh:

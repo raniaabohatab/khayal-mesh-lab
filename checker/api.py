@@ -1,6 +1,7 @@
 """The routes, kept apart from AWS so they also run on a laptop (see local.py).
 
 GET  /         the web page
+GET  /warm     load the 3D library, so the first check is quick
 POST /uploads  where to send the file: {"size": bytes} -> {"key", "url", "fields"}
 POST /checks   check it: {"key", "material", "min_wall_mm"} -> the report
 """
@@ -12,17 +13,13 @@ import re
 import uuid
 from pathlib import Path
 
-from khayal_mesh.analyze import DENSITY_G_CM3
+from khayal_mesh.materials import DENSITY_G_CM3, MIN_WALL_MM
 
-from .check import MIN_WALL_MM, BadFile, check
+from .errors import BadFile, BadRequest
 
 MAX_BYTES = 25 * 1024 * 1024  # 500,000 triangles in a binary STL
 PAGE = Path(__file__).with_name("web") / "index.html"
 KEY = re.compile(r"uploads/[0-9a-f]{32}\.stl")
-
-
-class BadRequest(ValueError):
-    pass
 
 
 def number(value, name: str, lo: float, hi: float) -> float:
@@ -49,6 +46,7 @@ def run_check(store, body: dict) -> dict:
     data = store.read(key)
     if data is None:
         raise BadRequest("That upload has expired. Choose the file again.")
+    from .check import check  # Open3D takes seconds to load, so only load it when there's a file to check
     return check(data, material, wall)
 
 
@@ -60,6 +58,9 @@ def respond(store, method: str, path: str, raw: str | None) -> tuple[int, str, s
     if (method, path) == ("GET", "/"):
         materials = {k: {"min_wall_mm": v, "density": DENSITY_G_CM3[k]} for k, v in MIN_WALL_MM.items()}
         return 200, "text/html; charset=utf-8", PAGE.read_text("utf-8").replace("{/*materials*/}", json.dumps(materials))
+    if (method, path) == ("GET", "/warm"):
+        from . import check  # noqa: F401
+        return as_json(200, {"ready": True})
     route = {("POST", "/uploads"): start_upload, ("POST", "/checks"): run_check}.get((method, path))
     if route is None:
         return as_json(404, {"error": "Not found."})
