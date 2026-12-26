@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Khayal print checker</title>
+<meta name="description" content="Check an STL file for holes and thin walls before you 3D print it.">
+<meta name="api" content="https://1t7jba1y20.execute-api.us-east-2.amazonaws.com">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:#1a1214;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:36px max(4vw,16px) 60px}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.1;margin:0 0 8px;font-weight:600}
+p{margin:0;max-width:62ch}h2{font-size:24px;margin:0 0 10px;font-weight:600}
+form{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:end;margin:28px 0;padding:20px;background:#5b1025;color:#fff}
+form>div{flex:1 1 180px}form>.file{flex:2 1 280px}
+label{display:block;margin-bottom:6px;font-weight:600}
+input,select,button{font:inherit;width:100%;min-height:46px;border:0;border-radius:0;padding:8px 12px;background:#fff;color:#1a1214}
+input[type=file]{padding:10px 12px}
+button{background:#1a1214;color:#fff;font-weight:600;cursor:pointer;flex:1 1 140px;width:auto}button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid #d7a24a;outline-offset:2px}
+#result{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:32px}
+#view{aspect-ratio:1;max-height:560px;width:100%;background:#f1eeec;touch-action:pan-y}#view canvas{display:block}
+#report ul{padding-left:20px;margin:0 0 18px}#report li{margin-bottom:6px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:0 20px;margin:0}dt,dd{margin:0;padding:9px 0;border-top:1px solid #dcd3d1}dd{text-align:right;font-weight:600}
+h3{font-size:18px;margin:0 0 6px}
+.next{margin:0 0 20px;display:flex;flex-wrap:wrap;gap:10px}.next>h3,.next>ul,.next>p{flex:1 1 100%;margin-bottom:0!important}
+.next button{flex:0 1 auto;background:#fff;color:#1a1214;border:1.5px solid #1a1214;padding:8px 16px}.next .main{background:#5b1025;border-color:#5b1025;color:#fff}
+#report>p:first-child{margin-bottom:14px;font-weight:600;color:#1c6b3c}
+.inside main{padding:0 2px 12px}.inside h1,.inside h1+p,.inside .file{display:none}.inside form{margin:0 0 20px;padding:14px}
+nav{margin-bottom:22px}nav a{color:#5b1025}
+#key{margin-top:8px;font-size:15px}#key b{color:#c5122f}
+[hidden]{display:none!important}
+@media(max-width:760px){#result{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main>
+<nav id="home" hidden><a href="../index.html">Back to Khayal</a></nav>
+<h1>Will it print?</h1>
+<p>Check an STL file for holes and thin walls before you print it or send it to a print service.</p>
+<form id="form">
+<div class="file"><label for="file" id="filelabel">STL file, up to 25 MB</label><input type="file" id="file" accept=".stl" required></div>
+<div><label for="material">Material</label><select id="material"></select></div>
+<div><label for="wall">Minimum wall (mm)</label><input id="wall" type="number" min="0.1" max="20" step="any" required></div>
+<button id="go">Check</button>
+</form>
+<p id="status" role="status"></p>
+<div id="result" hidden><div><div id="view"></div><p id="key" hidden><b>Red dots</b> mark walls thinner than your minimum.</p></div><section id="report"></section></div>
+</main>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
+<script type="module">
+const M={"pla": {"min_wall_mm": 1.0, "density": 1.24}, "resin": {"min_wall_mm": 0.8, "density": 1.18}, "brass": {"min_wall_mm": 0.8, "density": 8.53}, "sterling_silver": {"min_wall_mm": 0.8, "density": 10.36}},N={pla:'PLA plastic',resin:'Resin',brass:'Brass',sterling_silver:'Sterling silver'};
+const API=document.querySelector('meta[name=api]').content;
+const $=id=>document.getElementById(id);
+$('material').append(...Object.keys(M).map(k=>new Option(N[k],k)));
+const setWall=()=>{$('wall').value=M[$('material').value].min_wall_mm};setWall();$('material').onchange=setWall;
+
+fetch(API+'/warm').catch(()=>{}); // wake the server while the person is choosing a file
+const post=async(path,body)=>{const send=()=>fetch(API+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  let r=await send();if(r.status===503||r.status===504)r=await send(); // the server was still waking up
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'The check took too long or failed. Try a simpler model.');return d};
+const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
+const list=items=>{const u=el('ul');u.append(...items.map(t=>el('li',t)));return u};
+
+function report(d,material){
+  const out=[el('h2',{ready:'Looks ready to print',fix:'Fix this before printing',partial:'No problems found, but one check was skipped'}[d.verdict])];
+  if(d.problems.length)out.push(list(d.problems));
+  if(d.notes.length)out.push(list(d.notes));
+  const dl=el('dl'),row=(k,v)=>dl.append(el('dt',k),el('dd',v));
+  row('Size',d.size_mm.join(' × ')+' mm');
+  row('Thinnest wall',d.thinnest_mm===null?'Not measured':d.thinnest_mm.toFixed(2)+' mm');
+  row('Volume',d.volume_cm3===null?'Close the holes first':d.volume_cm3+' cm³');
+  row('Weight in '+N[material].toLowerCase(),d.weight_g===null?'Close the holes first':d.weight_g+' g, if solid');
+  row('Triangles',d.triangles.toLocaleString());
+  $('report').replaceChildren(...out,dl);
+  dl.before(nextSteps(d));
+}
+
+let dispose=()=>{};
+async function preview(buffer,thin){
+  dispose();$('view').replaceChildren();
+  const T=await import('three'),{STLLoader}=await import('three/addons/loaders/STLLoader.js'),{OrbitControls}=await import('three/addons/controls/OrbitControls.js');
+  const g=new STLLoader().parse(buffer);g.computeBoundingSphere();const {center:c,radius:r}=g.boundingSphere;
+  const w=$('view').clientWidth,h=$('view').clientHeight,scene=new T.Scene(),cam=new T.PerspectiveCamera(35,w/h,r/50,r*50),ren=new T.WebGLRenderer({antialias:true,alpha:true});
+  ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.setSize(w,h);$('view').append(ren.domElement);
+  cam.up.set(0,0,1);cam.position.set(c.x+r*1.6,c.y-r*2.2,c.z+r*2.2);
+  scene.add(new T.Mesh(g,new T.MeshStandardMaterial({color:0xb9a48f,roughness:.55,side:T.DoubleSide,flatShading:true})),new T.HemisphereLight(0xffffff,0x8a7a78,2.2));
+  const sun=new T.DirectionalLight(0xffffff,2);sun.position.set(c.x-r,c.y-r*2,c.z+r*3);sun.target.position.copy(c);scene.add(sun,sun.target);
+  if(thin.length){const p=new T.BufferGeometry();p.setAttribute('position',new T.Float32BufferAttribute(thin.flat(),3));scene.add(new T.Points(p,new T.PointsMaterial({color:0xe0142f,size:r*.05})))}
+  const ctl=new OrbitControls(cam,ren.domElement);ctl.target.copy(c);ctl.enableZoom=false;
+  const draw=()=>ren.render(scene,cam);ctl.addEventListener('change',draw);ctl.update();draw();
+  dispose=()=>{ctl.dispose();g.dispose();ren.dispose();ren.forceContextLoss()};
+}
+
+$('form').onsubmit=async e=>{
+  e.preventDefault();const file=$('file').files[0]||design,material=$('material').value,wall=Number($('wall').value),say=t=>{$('status').textContent=t};
+  $('go').disabled=true;$('result').style.opacity=.45;
+  try{
+    say('Uploading…');const up=await post('/uploads',{size:file.size}),f=new FormData();
+    for(const [k,v] of Object.entries(up.fields))f.append(k,v);f.append('file',file);
+    if(!(await fetch(new URL(up.url,API||location.href),{method:'POST',body:f})).ok)throw new Error("The upload didn't work. Try again.");
+    say('Checking the model…');const slow=setTimeout(()=>say('The checker is waking up. This can take up to a minute.'),6000);
+    const d=await post('/checks',{key:up.key,material,min_wall_mm:wall}).finally(()=>clearTimeout(slow));
+    report(d,material);$('key').hidden=!d.thin_points.length;$('result').hidden=false;say('');
+    await preview(await file.arrayBuffer(),d.thin_points).catch(()=>{$('view').textContent="The preview couldn't load, but the results are complete."});
+  }catch(err){$('result').hidden=true;say(err instanceof TypeError?"Couldn't reach the checker. Check your connection and try again.":err.message)}finally{$('go').disabled=false;$('result').style.opacity=1}
+};
+
+// What to do about it. Inside Khayal the buttons change the design itself, and it is checked again.
+const inKhayal=window.parent!==window,tell=m=>window.parent.postMessage(m,location.origin);
+let design=null,sent=null,before=null,showOptions=()=>{};
+$('home').hidden=inKhayal||!location.pathname.includes('/khayal/');
+function nextSteps(d){
+  const box=el('div'),button=(text,run,main)=>{const b=el('button',text);b.type='button';if(main)b.className='main';b.onclick=()=>{box.querySelectorAll('button').forEach(x=>x.disabled=true);run()};box.append(b)};
+  box.className='next';
+  const thin=d.thinnest_mm!==null&&d.thinnest_mm<d.min_wall_mm-.005,by=thin?Math.ceil(d.min_wall_mm/d.thinnest_mm*1.03*20)/20:1,pct=Math.round((by-1)*100);
+  if(!design){
+    if(thin)box.append(el('h3','How to fix it'),list([`Thicken the red areas to ${d.min_wall_mm} mm in the app you made the model in.`,`Or scale the whole model up by about ${pct}%. Your slicer can do that.`,'Or choose a material or print service that allows thinner walls.']));
+    return box;
+  }
+  if(before!==null&&d.thinnest_mm!==null&&Math.abs(before-d.thinnest_mm)>.005)$('report').prepend(el('p',`The thinnest wall went from ${before.toFixed(2)} mm to ${d.thinnest_mm.toFixed(2)} mm.`));
+  before=null;
+  const undo=()=>button('Undo the last fix',()=>{before=d.thinnest_mm;tell({khayal:'undo'})});
+  const fix=m=>{before=d.thinnest_mm;$('status').textContent='Changing your design…';tell({khayal:'fix',min:d.min_wall_mm,...m})};
+  if(thin){
+    const wait=el('p','Looking for fixes that keep your pattern…');box.append(wait);
+    showOptions=options=>{
+      wait.remove();
+      const label={thicken:()=>'Thicken the thin parts',pattern:()=>'Use a larger pattern',bigger:o=>`Make it ${Math.round((o.by-1)*100)}% bigger`};
+      options.forEach((o,i)=>button(label[o.fix](o),()=>fix(o),i===0));
+      if(!options.length)box.prepend(el('p',"No quick fix keeps this pattern. Try a simpler pattern or wider spacing."));
+      button('Edit it myself',()=>tell({khayal:'edit'}));
+      if(sent.canUndo)undo();
+    };
+    tell({khayal:'options',min:d.min_wall_mm});
+    return box;
+  }else{
+    button('Download for 3D printing',()=>{tell({khayal:'save'});box.querySelectorAll('button').forEach(x=>x.disabled=false)},d.verdict!=='fix');
+    button('Keep editing',()=>tell({khayal:'edit'}));
+  }
+  if(sent.canUndo)undo();
+  return box;
+}
+if(inKhayal){
+  document.body.classList.add('inside');$('file').required=false;
+  addEventListener('message',e=>{
+    if(e.origin!==location.origin||e.source!==window.parent)return;
+    if(e.data?.khayal==='options')return showOptions(e.data.options);
+    if(e.data?.khayal!=='design')return;
+    if(!sent&&M[e.data.material]){$('material').value=e.data.material;setWall()}
+    sent=e.data;design=new Blob([sent.stl]);$('form').requestSubmit();
+  });
+  tell({khayal:'ready'});
+}
+</script>
+</html>

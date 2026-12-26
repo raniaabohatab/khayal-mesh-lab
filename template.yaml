@@ -1,6 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Khayal print checker
+Description: Khayal print checker and accounts
+
+Parameters:
+  SiteDomain: {Type: String, Default: khayallab.com, Description: Where Khayal is hosted. Passkeys only work on this address.}
 
 Resources:
   Uploads:
@@ -18,7 +21,7 @@ Resources:
       # Low on purpose: a public demo shouldn't be able to run up a bill.
       DefaultRouteSettings: {ThrottlingRateLimit: 2, ThrottlingBurstLimit: 5}
       CorsConfiguration:
-        AllowOrigins: ["https://raniaabohatab.com", "https://www.raniaabohatab.com", "http://localhost:3000"]  # localhost: to preview changes
+        AllowOrigins: [!Sub "https://${SiteDomain}", !Sub "https://www.${SiteDomain}", "http://localhost:3000"]  # localhost: to preview changes
         AllowMethods: [GET, POST]
         AllowHeaders: [content-type]
 
@@ -44,5 +47,95 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub "/aws/lambda/${Checker}", RetentionInDays: 14}
 
+  # ---- accounts: sign-in with Cognito, saved designs in DynamoDB ----
+  Users:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain  # deleting the stack must not delete people's accounts
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: khayal
+      UserPoolTier: ESSENTIALS  # needed for passkeys; free up to 10,000 people a month
+      UsernameAttributes: [email]
+      UsernameConfiguration: {CaseSensitive: false}
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy: {MinimumLength: 10, RequireLowercase: false, RequireUppercase: false, RequireNumbers: false, RequireSymbols: false}
+        SignInPolicy: {AllowedFirstAuthFactors: [PASSWORD, WEB_AUTHN]}
+      WebAuthnRelyingPartyID: !Ref SiteDomain
+      WebAuthnUserVerification: required  # the passkey must ask for a fingerprint, face or PIN
+      AccountRecoverySetting: {RecoveryMechanisms: [{Name: verified_email, Priority: 1}]}
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your Khayal code
+        EmailMessage: "Your Khayal code is {####}. If you didn't ask for it, you can ignore this email."
+
+  WebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: web
+      UserPoolId: !Ref Users
+      GenerateSecret: false  # a web page can't keep a secret
+      ExplicitAuthFlows: [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      TokenValidityUnits: {AccessToken: minutes, IdToken: minutes, RefreshToken: days}
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+
+  Designs:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: user, AttributeType: S}, {AttributeName: id, AttributeType: S}]
+      KeySchema: [{AttributeName: user, KeyType: HASH}, {AttributeName: id, KeyType: RANGE}]
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+
+  AccountsApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      DefaultRouteSettings: {ThrottlingRateLimit: 10, ThrottlingBurstLimit: 20}
+      CorsConfiguration:
+        AllowOrigins: [!Sub "https://${SiteDomain}", !Sub "https://www.${SiteDomain}", "http://localhost:3000"]
+        AllowMethods: [GET, PUT, DELETE]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 3600
+      Auth:
+        DefaultAuthorizer: SignedIn
+        Authorizers:
+          SignedIn:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${Users}"
+              audience: [!Ref WebClient]
+
+  DesignsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: accounts/
+      Handler: app.handler
+      Runtime: python3.12
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 10
+      Environment: {Variables: {DESIGNS_TABLE: !Ref Designs}}
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: ["dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:BatchWriteItem"], Resource: !GetAtt Designs.Arn}
+      Events:
+        List: {Type: HttpApi, Properties: {ApiId: !Ref AccountsApi, Method: GET, Path: /designs}}
+        Save: {Type: HttpApi, Properties: {ApiId: !Ref AccountsApi, Method: PUT, Path: "/designs/{id}"}}
+        Delete: {Type: HttpApi, Properties: {ApiId: !Ref AccountsApi, Method: DELETE, Path: "/designs/{id}"}}
+        DeleteAll: {Type: HttpApi, Properties: {ApiId: !Ref AccountsApi, Method: DELETE, Path: /designs}}
+
+  DesignsLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub "/aws/lambda/${DesignsFunction}", RetentionInDays: 14}
+
 Outputs:
   Url: {Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/"}
+  AccountsUrl: {Value: !Sub "https://${AccountsApi}.execute-api.${AWS::Region}.amazonaws.com"}
+  UserPool: {Value: !Ref Users}
+  WebClientId: {Value: !Ref WebClient}

@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: One-time setup. Lets the khayal-mesh-lab repository deploy the print checker, and warns about spending.
+Description: One-time setup. Lets the khayal-mesh-lab repository deploy the print checker and accounts, and warns about spending.
 
 Parameters:
   Email: {Type: String, Description: Where to send spending alerts, AllowedPattern: "[^@ ]+@[^@ ]+"}
@@ -43,6 +43,9 @@ Resources:
               - {Effect: Allow, Action: "lambda:*", Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:khayal-print-checker-*"}
               - {Effect: Allow, Action: "apigateway:*", Resource: !Sub "arn:aws:apigateway:${AWS::Region}::/*"}
               - {Effect: Allow, Action: "logs:*", Resource: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:*"}
+              - {Effect: Allow, Action: "dynamodb:*", Resource: !Sub "arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/khayal-print-checker-*"}
+              - {Effect: Allow, Action: "cognito-idp:*", Resource: !Sub "arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*"}
+              - {Effect: Allow, Action: "cognito-idp:CreateUserPool", Resource: "*"}  # a new pool has no name to match yet
               - Effect: Allow
                 Action: ["iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole", "iam:TagRole", "iam:UntagRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:AttachRolePolicy", "iam:DetachRolePolicy"]
                 Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/khayal-print-checker-*"

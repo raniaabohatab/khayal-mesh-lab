@@ -11,4 +11,4 @@ manifold3d
 tabulate
 pytest
 boto3
-moto[s3]
+moto[s3,dynamodb]

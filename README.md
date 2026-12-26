@@ -1,6 +1,6 @@
 # khayal-mesh-lab
 
-I built [Khayal](https://raniaabohatab.com/khayal/index.html), a browser tool that turns Cairene mashrabiya
+I built [Khayal](https://khayallab.com), a browser tool that turns Cairene mashrabiya
 lattice patterns into things you can 3D print: pendants, earrings, rings, coasters, speaker grilles and lamp shades.
 Khayal does all of its geometry in the browser. It generates the pattern, offsets and merges it in 2D, then
 extrudes and bends it into a 3D mesh you can download as an STL.
@@ -114,6 +114,20 @@ To put it online:
 
 Thickness comes from 20,000 sample points, so a very small thin spot can slip through. Open3D can miss crossing
 surfaces whose edges line up exactly. The minimum walls are common starting points, so check your own service's.
+
+## Accounts
+
+[Khayal's website](https://khayallab.com) is in `site/`. It works without an account; people who sign up can save
+designs and open them on another device.
+
+- **Sign-in:** Amazon Cognito, with an email code to confirm the address. After that people can use a password or a
+  passkey (fingerprint, face or device PIN). The screens are Khayal's own, in English and Arabic.
+- **Saved designs:** a small Lambda function in `accounts/` and a DynamoDB table. API Gateway checks the sign-in token
+  before the function runs, and the function only ever reads the rows of the person in that token.
+- **Limits:** 100 designs per person and 100 KB per design. Deleting an account deletes its designs too.
+
+After each deploy, `scripts/try_accounts.py` signs in as a temporary user, saves, reads and deletes a design, and
+removes the user.
 
 ## Running it
 
